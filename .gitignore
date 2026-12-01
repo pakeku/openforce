@@ -6,4 +6,5 @@ bin/
 node_modules/
 dist/
 .next/
+*.tsbuildinfo
 .openforce/

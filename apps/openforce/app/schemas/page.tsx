@@ -2,7 +2,7 @@
 import {useState} from 'react'
 import {schema} from '@/lib/data'
 import {PageHeader,Button,Card,Icon,Badge,DataTable} from '@/components/ui'
-const pos={accounts:[20,70],contacts:[270,10],opportunities:[270,130]}
+const pos: Record<string, [number, number]> ={accounts:[20,70],contacts:[270,10],opportunities:[270,130]}
 export default function Schemas(){const [k,setK]=useState('accounts'),s=schema[k]
 return <><PageHeader title="Schema Builder" sub="Objects, fields and relationships"><Button v="filled" icon="add">New object</Button></PageHeader>
 <div className="split"><Card>{Object.entries(schema).map(([o,x])=><a key={o} className={'nav'+(o===k?' on':'')} style={{cursor:'pointer'}} onClick={()=>setK(o)}><Icon n={x.icon}/>{x.label}</a>)}</Card>
