@@ -29,8 +29,8 @@ func (s *server) putPermissions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if body.Role != "member" {
-		writeErr(w, apiErr(http.StatusBadRequest, "only the member role can be granted"))
+	if err := s.grantable(r.Context(), a.OrgID, body.Role); err != nil {
+		writeErr(w, err)
 		return
 	}
 	_, err = s.pool.Exec(r.Context(), `
@@ -57,15 +57,12 @@ func (s *server) authorize(ctx context.Context, a actor, objectID string, write 
 	if a.Role == "service" {
 		return s.authorizeKey(ctx, a, objectID, write)
 	}
-	if a.Role != "member" {
-		return apiErr(http.StatusForbidden, "forbidden")
-	}
 	var canRead, canWrite bool
 	err := s.pool.QueryRow(ctx, `
 		select can_read, can_write
 		from object_permissions
-		where organization_id = $1 and role = 'member' and object_id = $2
-	`, a.OrgID, objectID).Scan(&canRead, &canWrite)
+		where organization_id = $1 and role = $2 and object_id = $3
+	`, a.OrgID, a.Role, objectID).Scan(&canRead, &canWrite)
 	if err == pgx.ErrNoRows {
 		return apiErr(http.StatusForbidden, "forbidden")
 	}

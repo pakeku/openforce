@@ -2,12 +2,13 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useEffect, useState, type ReactNode } from "react"
-import { clearToken } from "@/lib/session"
+import { initials, loadProfile } from "@/lib/people"
+import { clearToken, readEmail, readName, readNameRevision, readToken, saveEmail, saveName, watchName } from "@/lib/session"
 import { Icon } from "./ui"
 
 const groups: { label: string; items: [string, string, string][] }[] = [
   { label: "Workspace", items: [["/dashboard", "dashboard", "Dashboard"], ["/objects/accounts", "apartment", "Accounts"], ["/objects/contacts", "group", "Contacts"], ["/objects/opportunities", "paid", "Opportunities"], ["/flows", "account_tree", "Flows"]] },
-  { label: "Build", items: [["/schemas", "schema", "Schema Builder"], ["/components", "widgets", "Component Library"]] },
+  { label: "Build", items: [["/schemas", "schema", "Schema Builder"], ["/integrations", "hub", "Integrations"], ["/components", "widgets", "Component Library"]] },
   { label: "Administration", items: [["/users", "manage_accounts", "Users & roles"], ["/admin", "admin_panel_settings", "Administration"], ["/account", "account_circle", "My account"]] },
 ]
 
@@ -18,6 +19,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   const [hidden, setHidden] = useState(false)
   const [compact, setCompact] = useState(false)
   const [modal, setModal] = useState(false)
+  const [person, setPerson] = useState("")
   const open = compact ? modal : !hidden
 
   useEffect(() => {
@@ -27,6 +29,26 @@ export default function Shell({ children }: { children: ReactNode }) {
     media.addEventListener("change", apply)
     setHidden(localStorage.getItem("openforce.nav") === "hidden")
     return () => media.removeEventListener("change", apply)
+  }, [])
+
+  useEffect(() => {
+    let cancel = false
+    const show = () => setPerson(readName() || readEmail())
+    show()
+    const stop = watchName(show)
+    const token = readToken()
+    const revision = readNameRevision()
+    if (token) {
+      loadProfile(token).then((profile) => {
+        if (cancel || readNameRevision() !== revision) return
+        saveName(profile.name)
+        saveEmail(profile.email)
+      }).catch(() => {})
+    }
+    return () => {
+      cancel = true
+      stop()
+    }
   }, [])
 
   function toggleNav() {
@@ -54,7 +76,7 @@ export default function Shell({ children }: { children: ReactNode }) {
           <Icon n={open ? "menu_open" : "menu"} />
         </button>
         <label className="search"><Icon n="search" /><input placeholder="Search records, flows and settings" /></label>
-        <Link className="avatar" href="/account" title="My account">MC</Link>
+        <Link className="avatar" href="/account" title={person || "My account"} aria-label={person || "My account"}>{person ? initials(person) : ""}</Link>
         <button type="button" className="scrim" aria-label="Close navigation" onClick={() => setModal(false)} />
       </header>
       <aside id="workspace-nav" className="side">

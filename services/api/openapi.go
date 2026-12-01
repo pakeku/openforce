@@ -100,7 +100,7 @@ func (s *server) openAPI(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, buildOpenAPI(objects))
 }
 
-// readableObjects is every object for an owner, and only objects with can_read for a member or a service key.
+// readableObjects is every object for an owner, and only objects with can_read for another role or a service key.
 func (s *server) readableObjects(ctx context.Context, a actor) ([]openObject, error) {
 	query := `
 		select id::text, name, label
@@ -109,12 +109,6 @@ func (s *server) readableObjects(ctx context.Context, a actor) ([]openObject, er
 	args := []any{a.OrgID}
 	switch a.Role {
 	case "owner":
-	case "member":
-		query += `
-			and id in (
-				select object_id from object_permissions
-				where organization_id = $1 and role = 'member' and can_read
-			)`
 	case "service":
 		if a.KeyID == "" {
 			return []openObject{}, nil
@@ -126,7 +120,12 @@ func (s *server) readableObjects(ctx context.Context, a actor) ([]openObject, er
 				where organization_id = $1 and api_key_id = $2 and can_read
 			)`
 	default:
-		return []openObject{}, nil
+		args = append(args, a.Role)
+		query += `
+			and id in (
+				select object_id from object_permissions
+				where organization_id = $1 and role = $2 and can_read
+			)`
 	}
 	query += ` order by name`
 	rows, err := s.pool.Query(ctx, query, args...)

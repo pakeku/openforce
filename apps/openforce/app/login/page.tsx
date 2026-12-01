@@ -17,9 +17,9 @@ export default function LoginPage() {
     setError("")
     setPending(true)
     try {
-      const data = await api("", "POST", "/api/login", { email: email.trim(), password })
-      if (!data?.token) throw new Error("request failed")
-      saveToken(data.token)
+      const data = await api<{ token?: string }>("", "POST", "/api/login", { email: email.trim(), password })
+      if (!data.token) throw new Error("request failed")
+      saveToken(data.token, email.trim())
       window.location.assign("/dashboard")
     } catch (err) {
       setError(err instanceof Error && err.message === "unauthorized" ? "That email or password is not recognized." : "Could not sign in. The API has to be running.")

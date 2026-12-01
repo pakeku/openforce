@@ -1,6 +1,7 @@
 "use client"
 import Link from "next/link"
-import type { ButtonHTMLAttributes, ReactNode } from "react"
+import { createPortal } from "react-dom"
+import { useRef, type ButtonHTMLAttributes, ChangeEvent, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react"
 
 export type Row = { id: string; [key: string]: string | number | undefined }
 export type Column = { k: string; label: string; type?: string }
@@ -23,8 +24,14 @@ const tones: Record<string, string> = { Customer: "ok", "Closed Won": "ok", Acti
 export const tone = (v: string) => tones[v]
 
 export function Val({ v, t }: { v: ReactNode; t?: string }) {
-  if (t === "Currency") return <>{"$" + Number(v).toLocaleString()}</>
-  if (t === "Picklist") return <Badge tone={tone(String(v))}>{v}</Badge>
+  if (v == null || v === "") return null
+  const kind = (t || "").toLowerCase()
+  if (kind === "currency" || kind === "number") {
+    const number = Number(v)
+    if (!Number.isFinite(number)) return <>{v}</>
+    return <>{kind === "currency" ? "$" + number.toLocaleString() : number.toLocaleString()}</>
+  }
+  if (kind === "picklist" || kind === "enum") return <Badge tone={tone(String(v))}>{v}</Badge>
   return <>{v}</>
 }
 
@@ -50,6 +57,153 @@ export function Chips({ items, value, onChange }: { items: string[]; value: stri
 
 export function Field({ label, value }: { label: string; value: ReactNode }) {
   return <div><small>{label}</small>{value}</div>
+}
+
+export function segmentIndex(items: string[], value: string) {
+  const index = items.indexOf(value)
+  return index < 0 ? 0 : index
+}
+
+export function Segmented({ items, value, onChange, label }: { items: string[]; value: string; onChange: (value: string) => void; label?: string }) {
+  const index = segmentIndex(items, value)
+  return (
+    <div className="segmented" role="group" aria-label={label} style={{ ["--n" as string]: items.length, ["--i" as string]: index }}>
+      <span className="segmented-thumb" aria-hidden="true" />
+      {items.map((item) => (
+        <button key={item} type="button" aria-pressed={item === value} onClick={() => onChange(item)}>{item}</button>
+      ))}
+    </div>
+  )
+}
+
+type TextFieldProps = Omit<InputHTMLAttributes<HTMLInputElement> & SelectHTMLAttributes<HTMLSelectElement>, "onChange"> & {
+  label: string
+  options?: string[]
+  onChange?: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void
+}
+
+export function TextField({ label, options, id, onChange, ...p }: TextFieldProps) {
+  const fieldId = id || `field-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`
+  return (
+    <label className="field-label" htmlFor={fieldId}>
+      {label}
+      {options ? (
+        <select id={fieldId} value={p.value} required={p.required} disabled={p.disabled} onChange={onChange}>
+          <option value="">Select</option>
+          {options.map((option) => <option key={option}>{option}</option>)}
+        </select>
+      ) : (
+        <input id={fieldId} onChange={onChange} {...p} />
+      )}
+    </label>
+  )
+}
+
+export function Dialog({ open, title, onClose, children, wide }: { open: boolean; title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  if (!open) return null
+  const node = (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className={"modal" + (wide ? " wide" : "")} role="dialog" aria-modal="true" aria-label={title} onClick={(event) => event.stopPropagation()}>
+        <div className="modal-head"><h2>{title}</h2><button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Icon n="close" /></button></div>
+        {children}
+      </div>
+    </div>
+  )
+  if (typeof document === "undefined") return node
+  return createPortal(node, document.body)
+}
+
+export type LookupOption = { id: string; label: string; hint?: string }
+
+export function lookupMatches(options: LookupOption[], query: string) {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return options
+  return options.filter((option) => option.label.toLowerCase().includes(needle) || (option.hint || "").toLowerCase().includes(needle))
+}
+
+export function lookupCreateLabel(options: LookupOption[], query: string) {
+  const text = query.trim()
+  if (!text) return ""
+  const exact = options.some((option) => option.label.toLowerCase() === text.toLowerCase() || option.id.toLowerCase() === text.toLowerCase())
+  return exact ? "" : text
+}
+
+export function Lookup({ id, label, value, display, query, open, options, createLabel, onQuery, onOpen, onSelect, onCreate, onClear }: {
+  id: string
+  label: string
+  value: string
+  display: string
+  query: string
+  open: boolean
+  options: LookupOption[]
+  createLabel?: string
+  onQuery: (value: string) => void
+  onOpen: (open: boolean) => void
+  onSelect: (option: LookupOption) => void
+  onCreate: () => void
+  onClear: () => void
+}) {
+  const matches = lookupMatches(options, query)
+  const listId = `${id}-list`
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  function cancelClose() {
+    if (closeTimer.current) clearTimeout(closeTimer.current)
+  }
+  return (
+    <div className={"lookup field-label full" + (open ? " open" : "")}>
+      <label htmlFor={id}>{label}</label>
+      <div className="lookup-control">
+        <div className="lookup-input">
+          <input
+            id={id}
+            role="combobox"
+            aria-expanded={open}
+            aria-controls={listId}
+            aria-autocomplete="list"
+            autoComplete="off"
+            placeholder={"Search " + label.toLowerCase()}
+            value={open ? query : display}
+            onFocus={() => { cancelClose(); onQuery(""); onOpen(true) }}
+            onChange={(event) => { onQuery(event.target.value); onOpen(true) }}
+            onBlur={() => {
+              cancelClose()
+              closeTimer.current = setTimeout(() => onOpen(false), 150)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault()
+                onQuery("")
+                onOpen(false)
+              }
+              if (event.key === "Enter") {
+                event.preventDefault()
+                if (matches.length === 1) onSelect(matches[0])
+                else if (createLabel) onCreate()
+              }
+            }}
+          />
+          {value && <button type="button" className="icon-btn lookup-clear" aria-label={"Clear " + label} onMouseDown={(event) => event.preventDefault()} onClick={onClear}><Icon n="close" /></button>}
+        </div>
+        {open && (
+          <ul id={listId} role="listbox" className="lookup-menu" aria-label={label}>
+            {matches.map((option) => (
+              <li key={option.id}>
+                <button type="button" role="option" className="lookup-option" onMouseDown={(event) => event.preventDefault()} onClick={() => onSelect(option)}>
+                  <span>{option.label}{option.hint && <small>{option.hint}</small>}</span>
+                </button>
+              </li>
+            ))}
+            {createLabel && (
+              <li>
+                <button type="button" className="lookup-create" onMouseDown={(event) => event.preventDefault()} onClick={onCreate}><Icon n="add" />{createLabel}</button>
+              </li>
+            )}
+            {matches.length === 0 && !createLabel && <li className="lookup-empty">{query.trim() ? "No matches" : "Nothing here yet"}</li>}
+          </ul>
+        )}
+      </div>
+    </div>
+  )
 }
 
 export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder?: string }) {

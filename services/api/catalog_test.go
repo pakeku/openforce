@@ -171,7 +171,7 @@ func TestCatalogReadRequiresGrant(t *testing.T) {
 		"name": "owner", "kind": "belongs_to", "to": "contact", "inverse": "companies",
 	})
 	requireStatus(t, rec, http.StatusCreated)
-	if listObjectNames(t, owner) != "company,contact" {
+	if listObjectNames(t, owner) != withStandard("company", "contact") {
 		t.Fatalf("owner list %s", listObjectNames(t, owner))
 	}
 	for _, path := range companyCatalogReads() {
@@ -219,7 +219,7 @@ func TestCatalogReadRequiresGrant(t *testing.T) {
 			t.Fatalf("%s %s", path, rec.Body.String())
 		}
 	}
-	if listObjectNames(t, other) != "secret" {
+	if listObjectNames(t, other) != withStandard("secret") {
 		t.Fatalf("other list %s", listObjectNames(t, other))
 	}
 
@@ -238,7 +238,7 @@ func TestCatalogReadRequiresGrant(t *testing.T) {
 		"role": "member", "can_read": true, "can_write": true,
 	})
 	requireStatus(t, rec, http.StatusOK)
-	if listObjectNames(t, member) != "company" || listObjectNames(t, owner) != "company,contact" {
+	if listObjectNames(t, member) != "company" || listObjectNames(t, owner) != withStandard("company", "contact") {
 		t.Fatalf("member %s owner %s", listObjectNames(t, member), listObjectNames(t, owner))
 	}
 	rec = apiDo(t, http.MethodGet, "/api/meta/objects/company", member, nil)

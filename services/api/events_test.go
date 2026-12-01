@@ -38,11 +38,12 @@ func TestEventsFollowCommittedChanges(t *testing.T) {
 	}
 
 	objects := eventsNamed(listEvents(t, token, "name=object.created"), "object.created")
-	if len(objects) != 1 || objects[0].Source != "API" || objects[0].ActorID != ownerID {
+	objectEvent := objectCreated(t, objects, "company")
+	if objectEvent.Source != "API" || objectEvent.ActorID != ownerID {
 		t.Fatalf("object events %+v", objects)
 	}
-	if objects[0].ObjectID == nil || *objects[0].ObjectID != object.ID || objects[0].Payload["name"] != "company" || objects[0].Payload["label"] != "Company" {
-		t.Fatalf("object payload %+v", objects[0])
+	if objectEvent.ObjectID == nil || *objectEvent.ObjectID != object.ID || objectEvent.Payload["label"] != "Company" {
+		t.Fatalf("object payload %+v", objectEvent)
 	}
 	if len(eventsNamed(listEvents(t, token, ""), "record.created")) != 0 {
 		t.Fatal("rejected create stored an event")
@@ -172,7 +173,7 @@ func TestEventsFollowCommittedChanges(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "Acme") || strings.Contains(rec.Body.String(), acme.ID) {
 		t.Fatalf("member saw record data %s", rec.Body.String())
 	}
-	if len(eventsNamed(listEvents(t, member, "name=object.created"), "object.created")) != 1 {
+	if objectCreated(t, eventsNamed(listEvents(t, member, "name=object.created"), "object.created"), "company").Payload["name"] != "company" {
 		t.Fatal("member could not see object.created")
 	}
 	if len(listEvents(t, member, "name=record.created")) != 0 || len(listEvents(t, member, "name=field.changed")) != 0 {

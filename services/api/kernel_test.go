@@ -49,7 +49,7 @@ func TestSeedAndBearerTokens(t *testing.T) {
 		Objects []objectView `json:"objects"`
 	}
 	mustJSON(t, rec, &listed)
-	if len(listed.Objects) != 0 {
+	if listObjectNames(t, token1) != withStandard() {
 		t.Fatalf("new org objects %#v", listed.Objects)
 	}
 
@@ -115,7 +115,7 @@ func TestObjectDefinitions(t *testing.T) {
 		Objects []objectView `json:"objects"`
 	}
 	mustJSON(t, rec, &listed)
-	if len(listed.Objects) != 1 || listed.Objects[0].ID != created.ID {
+	if listObjectNames(t, token) != withStandard("company") || !hasObject(listed.Objects, created.ID, "company") {
 		t.Fatalf("list %#v", listed.Objects)
 	}
 
@@ -261,7 +261,7 @@ func TestTenantIsolation(t *testing.T) {
 		Objects []objectView `json:"objects"`
 	}
 	mustJSON(t, rec, &objects)
-	if len(objects.Objects) != 1 || objects.Objects[0].Name != "company" {
+	if listObjectNames(t, a) != withStandard("company") || !hasObject(objects.Objects, "", "company") {
 		t.Fatalf("A objects %#v", objects.Objects)
 	}
 	rec = apiDo(t, http.MethodGet, "/api/meta/objects/secret", a, nil)
@@ -504,7 +504,7 @@ func TestObjectPolicy(t *testing.T) {
 		"role": "owner", "can_read": true, "can_write": true,
 	})
 	requireStatus(t, rec, http.StatusBadRequest)
-	if errorOf(t, rec) != "only the member role can be granted" {
+	if errorOf(t, rec) != "that role cannot be granted" {
 		t.Fatalf("body %s", rec.Body.String())
 	}
 

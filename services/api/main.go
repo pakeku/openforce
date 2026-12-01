@@ -23,8 +23,10 @@ func main() {
 			os.Exit(runSeed(os.Args[2:]))
 		case "work":
 			os.Exit(runWork(os.Args[2:]))
+		case "standards":
+			os.Exit(runStandards())
 		default:
-			fmt.Fprintln(os.Stderr, "usage: api [migrate|seed|work]")
+			fmt.Fprintln(os.Stderr, "usage: api [migrate|seed|standards|work]")
 			os.Exit(2)
 		}
 	}
@@ -192,6 +194,10 @@ func runServer() int {
 		defer client.Close()
 	}
 	sharedRedis = client
+	if err := (&server{pool: pool, redis: client}).ensureStandardObjects(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 
 	addr := listenAddr()
 	log.Printf("listening on %s", addr)
@@ -199,6 +205,22 @@ func runServer() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	return 0
+}
+
+func runStandards() int {
+	ctx := context.Background()
+	pool, err := openPool(ctx, databaseURL())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer pool.Close()
+	if err := (&server{pool: pool}).ensureStandardObjects(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Println("standard objects are installed")
 	return 0
 }
 

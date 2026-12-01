@@ -177,55 +177,16 @@ func validateField(field fieldBody) error {
 }
 
 func (s *server) insertObject(ctx context.Context, a actor, body objectBody) (objectView, error) {
+	return s.insertObjectFrom(ctx, a, body, sourceAPI)
+}
+
+func (s *server) insertObjectFrom(ctx context.Context, a actor, body objectBody, source string) (objectView, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return objectView{}, err
 	}
 	defer tx.Rollback(ctx)
-
-	objectID := uuid.NewString()
-	_, err = tx.Exec(ctx, `
-		insert into object_definitions (id, organization_id, name, label)
-		values ($1, $2, $3, $4)
-	`, objectID, a.OrgID, body.Name, body.Label)
-	if err != nil {
-		if isUnique(err) {
-			return objectView{}, apiErr(http.StatusConflict, "object already exists")
-		}
-		return objectView{}, err
-	}
-	for i, field := range body.Fields {
-		options := field.Options
-		if field.Type != "enum" {
-			options = nil
-		}
-		if err := insertField(ctx, tx, a.OrgID, objectID, field.Name, field.Type, field.Required, options, i); err != nil {
-			if isUnique(err) {
-				return objectView{}, apiErr(http.StatusConflict, "field already exists")
-			}
-			return objectView{}, err
-		}
-		if field.Type != "relation" {
-			continue
-		}
-		targetID, err := objectIDTx(ctx, tx, a.OrgID, field.To)
-		if err != nil {
-			return objectView{}, err
-		}
-		if err := insertBelongsTo(ctx, tx, a.OrgID, objectID, targetID, field.Name); err != nil {
-			return objectView{}, err
-		}
-	}
-	if err := insertDefaultCatalog(ctx, tx, a.OrgID, objectID); err != nil {
-		return objectView{}, err
-	}
-	if _, err := insertEvent(ctx, tx, a.OrgID, eventWrite{
-		Name:     "object.created",
-		ActorID:  a.UserID,
-		ObjectID: objectID,
-		Source:   sourceAPI,
-		Payload:  map[string]any{"name": body.Name, "label": body.Label},
-	}); err != nil {
+	if err := insertObjectTx(ctx, tx, a, body, source); err != nil {
 		return objectView{}, err
 	}
 	if err := s.committed(ctx, tx); err != nil {
@@ -236,6 +197,53 @@ func (s *server) insertObject(ctx context.Context, a actor, body objectBody) (ob
 		return objectView{}, err
 	}
 	return views[0], nil
+}
+
+func insertObjectTx(ctx context.Context, tx pgx.Tx, a actor, body objectBody, source string) error {
+	objectID := uuid.NewString()
+	_, err := tx.Exec(ctx, `
+		insert into object_definitions (id, organization_id, name, label)
+		values ($1, $2, $3, $4)
+	`, objectID, a.OrgID, body.Name, body.Label)
+	if err != nil {
+		if isUnique(err) {
+			return apiErr(http.StatusConflict, "object already exists")
+		}
+		return err
+	}
+	for i, field := range body.Fields {
+		options := field.Options
+		if field.Type != "enum" {
+			options = nil
+		}
+		if err := insertField(ctx, tx, a.OrgID, objectID, field.Name, field.Type, field.Required, options, i); err != nil {
+			if isUnique(err) {
+				return apiErr(http.StatusConflict, "field already exists")
+			}
+			return err
+		}
+		if field.Type != "relation" {
+			continue
+		}
+		targetID, err := objectIDTx(ctx, tx, a.OrgID, field.To)
+		if err != nil {
+			return err
+		}
+		if err := insertBelongsTo(ctx, tx, a.OrgID, objectID, targetID, field.Name); err != nil {
+			return err
+		}
+	}
+	if err := insertDefaultCatalog(ctx, tx, a.OrgID, objectID); err != nil {
+		return err
+	}
+	_, err = insertEvent(ctx, tx, a.OrgID, eventWrite{
+		Name:     "object.created",
+		ActorID:  a.UserID,
+		ObjectID: objectID,
+		Source:   source,
+		Payload:  map[string]any{"name": body.Name, "label": body.Label},
+	})
+	return err
 }
 
 func insertField(ctx context.Context, tx pgx.Tx, orgID, objectID, name, fieldType string, required bool, options []string, position int) error {

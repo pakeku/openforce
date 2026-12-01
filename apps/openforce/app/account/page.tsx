@@ -1,7 +1,153 @@
-'use client'
-import {useState} from 'react'
-import {PageHeader,Button,Card,Badge,Icon} from '@/components/ui'
-export default function Account(){const [tab,T]=useState('Profile'),[saved,S]=useState(false)
-return <><PageHeader title="My account" sub="Manage your personal information and preferences"><Button v="filled" icon="save" onClick={()=>{S(true);setTimeout(()=>S(false),2200)}}>Save changes</Button></PageHeader>
-<div className="account-layout"><Card><div className="profile-summary"><div className="profile-avatar">MC</div><h2>Maya Chen</h2><p className="sub">maya@openforce.dev</p><Badge tone="ok">Workspace owner</Badge></div><div className="account-menu">{['Profile','Preferences','Security','Sessions'].map(x=><button key={x} className={tab===x?'selected':''} onClick={()=>T(x)}><Icon n={({Profile:'person',Preferences:'tune',Security:'shield',Sessions:'devices'} as Record<string,string>)[x]}/>{x}</button>)}</div></Card><Card o><h2 className="section-title">{tab}</h2>{tab==='Profile'?<div className="form-grid"><label className="field-label">First name<input defaultValue="Maya"/></label><label className="field-label">Last name<input defaultValue="Chen"/></label><label className="field-label full">Email address<input defaultValue="maya@openforce.dev" type="email"/></label><label className="field-label full">Job title<input defaultValue="Workspace owner"/></label><label className="field-label full">About<textarea rows={3} defaultValue="Building better ways for teams to work."/></label></div>:tab==='Preferences'?<div className="settings-list"><Setting title="Appearance" desc="Choose how Openforce looks on this device." value="System default"/><Setting title="Language" desc="Display language for the workspace." value="English (US)"/><Setting title="Date format" desc="How dates are displayed." value="MMM D, YYYY"/></div>:tab==='Security'?<div className="settings-list"><Setting title="Password" desc="Last changed 45 days ago." value="Change password"/><Setting title="Two-factor authentication" desc="Add another layer of protection to your account." value="Enabled"/><Setting title="Recovery email" desc="maya.backup@example.com" value="Verified"/></div>:<div className="settings-list"><Setting title="This device" desc="Chrome · macOS · Boston, MA" value="Current session"/><Setting title="Other sessions" desc="No other active sessions detected." value="0 sessions"/></div>}</Card></div>{saved&&<div className="toast"><Icon n="check_circle"/> Changes saved</div>}</>}
-function Setting({ title, desc, value }: { title: string; desc: string; value: string }){return <div className="setting-row"><div><b>{title}</b><p className="sub">{desc}</p></div><span className="setting-value">{value}</span></div>}
+"use client"
+import { FormEvent, useEffect, useRef, useState } from "react"
+import { accountRole, changePassword, initials, loadProfile, saveProfile, type Profile } from "@/lib/people"
+import { readToken, saveEmail, saveName as rememberName } from "@/lib/session"
+import { Badge, Button, Card, Icon, PageHeader } from "@/components/ui"
+
+export default function Account() {
+  const [tab, setTab] = useState("Profile")
+  const [profile, setProfile] = useState<Profile | null>(null)
+  const [name, setName] = useState("")
+  const [email, setEmail] = useState("")
+  const [current, setCurrent] = useState("")
+  const [password, setPassword] = useState("")
+  const [confirm, setConfirm] = useState("")
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading")
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+  const [saving, setSaving] = useState(false)
+  const savedName = useRef("")
+
+  useEffect(() => {
+    let cancel = false
+    loadProfile(readToken()).then((next) => {
+      if (cancel) return
+      setProfile(next)
+      setName(next.name)
+      setEmail(next.email)
+      savedName.current = next.name
+      rememberName(next.name)
+      saveEmail(next.email)
+      setStatus("ready")
+    }).catch((err: unknown) => {
+      if (cancel) return
+      setError(err instanceof Error ? err.message : "Could not load your account.")
+      setStatus("error")
+    })
+    return () => { cancel = true }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (savedName.current) rememberName(savedName.current)
+    }
+  }, [])
+
+  function showSaved(message: string) {
+    setNotice(message)
+    window.setTimeout(() => setNotice(""), 2200)
+  }
+
+  async function saveAccount(event: FormEvent) {
+    event.preventDefault()
+    setError("")
+    setSaving(true)
+    try {
+      const next = await saveProfile(readToken(), { name: name.trim(), email: email.trim() })
+      setProfile(next)
+      setName(next.name)
+      setEmail(next.email)
+      savedName.current = next.name
+      rememberName(next.name)
+      saveEmail(next.email)
+      showSaved("Changes saved")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save your account.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function savePassword(event: FormEvent) {
+    event.preventDefault()
+    setError("")
+    if (password !== confirm) {
+      setError("Those new passwords do not match.")
+      return
+    }
+    if ([...password].length < 8) {
+      setError("Password must be at least 8 characters.")
+      return
+    }
+    setSaving(true)
+    try {
+      await changePassword(readToken(), current, password)
+      setCurrent("")
+      setPassword("")
+      setConfirm("")
+      showSaved("Password updated")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update the password.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (status === "loading") return <p className="sub">Loading…</p>
+  if (status === "error" || !profile) return <p className="form-error">{error || "Could not load your account."}</p>
+
+  return <>
+    <PageHeader title="My account" sub={profile.organization}>
+      <Button v="filled" icon="save" type="submit" form={tab === "Security" ? "account-password" : "account-profile"} disabled={saving}>
+        {saving ? "Saving…" : "Save changes"}
+      </Button>
+    </PageHeader>
+    <div className="account-layout">
+      <Card>
+        <div className="profile-summary">
+          <div className="profile-avatar">{initials(name || profile.name)}</div>
+          <h2>{name || profile.name}</h2>
+          <p className="sub">{profile.email}</p>
+          <Badge tone={profile.role === "owner" ? "ok" : "in"}>{accountRole(profile.role)}</Badge>
+        </div>
+        <div className="account-menu">
+          {(["Profile", "Security"] as const).map((item) => (
+            <button key={item} type="button" className={tab === item ? "selected" : ""} onClick={() => { setTab(item); setError("") }}>
+              <Icon n={item === "Profile" ? "person" : "shield"} />{item}
+            </button>
+          ))}
+        </div>
+      </Card>
+      <Card o>
+        <h2 className="section-title">{tab}</h2>
+        {tab === "Profile" ? (
+          <form id="account-profile" onSubmit={saveAccount}>
+            <div className="form-grid">
+              <label className="field-label full">Full name
+                <input value={name} onChange={(event) => { setName(event.target.value); rememberName(event.target.value) }} required />
+              </label>
+              <label className="field-label full">Email address
+                <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" required />
+              </label>
+            </div>
+          </form>
+        ) : (
+          <form id="account-password" onSubmit={savePassword}>
+            <p className="sub">Use at least 8 characters. You stay signed in on this browser.</p>
+            <label className="field-label">Current password
+              <input type="password" value={current} onChange={(event) => setCurrent(event.target.value)} autoComplete="current-password" required />
+            </label>
+            <label className="field-label">New password
+              <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" required />
+            </label>
+            <label className="field-label">Confirm new password
+              <input type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} autoComplete="new-password" required />
+            </label>
+          </form>
+        )}
+        {error && <p className="form-error">{error}</p>}
+      </Card>
+    </div>
+    {notice && <div className="toast"><Icon n="check_circle" /> {notice}</div>}
+  </>
+}

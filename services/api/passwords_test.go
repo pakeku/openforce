@@ -250,6 +250,131 @@ func TestPasswordSignIn(t *testing.T) {
 	}
 }
 
+func TestListMembers(t *testing.T) {
+	token := newOwner(t, "Members", "members-owner@example.com")
+	rec := apiDo(t, http.MethodGet, "/api/members", "", nil)
+	requireStatus(t, rec, http.StatusUnauthorized)
+
+	rec = apiDo(t, http.MethodGet, "/api/members", token, nil)
+	requireStatus(t, rec, http.StatusOK)
+	var body struct {
+		Members []memberView `json:"members"`
+	}
+	mustJSON(t, rec, &body)
+	if len(body.Members) != 1 || body.Members[0].Email != "members-owner@example.com" || body.Members[0].Name != "Owner" || body.Members[0].Role != "owner" {
+		t.Fatalf("owner list %#v", body.Members)
+	}
+	if strings.Contains(rec.Body.String(), "password") {
+		t.Fatalf("member list leaked %s", rec.Body.String())
+	}
+
+	rec = apiDo(t, http.MethodPost, "/api/members", token, map[string]any{
+		"name": "Mia", "email": "members-mia@example.com", "password": "12345678",
+	})
+	requireStatus(t, rec, http.StatusCreated)
+	rec = apiDo(t, http.MethodGet, "/api/members", token, nil)
+	requireStatus(t, rec, http.StatusOK)
+	mustJSON(t, rec, &body)
+	if len(body.Members) != 2 || body.Members[0].Email != "members-mia@example.com" || body.Members[0].Role != "member" || body.Members[1].Email != "members-owner@example.com" {
+		t.Fatalf("members %#v", body.Members)
+	}
+
+	memberToken, memberOrg := loginAs(t, "members-mia@example.com", "12345678", "")
+	if memberOrg != orgOf(t, token) {
+		t.Fatalf("member org %s", memberOrg)
+	}
+	rec = apiDo(t, http.MethodGet, "/api/members", memberToken, nil)
+	requireStatus(t, rec, http.StatusOK)
+
+	other := newOwner(t, "Members Other", "members-other@example.com")
+	rec = apiDo(t, http.MethodGet, "/api/members", other, nil)
+	requireStatus(t, rec, http.StatusOK)
+	mustJSON(t, rec, &body)
+	if len(body.Members) != 1 || body.Members[0].Email != "members-other@example.com" {
+		t.Fatalf("other org %#v", body.Members)
+	}
+}
+
+func TestProfile(t *testing.T) {
+	ctx := context.Background()
+	_, token, err := (&server{pool: testPool}).bootstrap(ctx, "Profile Org", "Ada", "profile-owner@example.com", "owner", "correct-horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := apiDo(t, http.MethodGet, "/api/me", "", nil)
+	requireStatus(t, rec, http.StatusUnauthorized)
+
+	rec = apiDo(t, http.MethodGet, "/api/me", token, nil)
+	requireStatus(t, rec, http.StatusOK)
+	var me profileView
+	mustJSON(t, rec, &me)
+	if me.Email != "profile-owner@example.com" || me.Name != "Ada" || me.Role != "owner" || me.Organization != "Profile Org" || len(mustFields(t, rec)) != 4 {
+		t.Fatalf("profile %#v", me)
+	}
+	if strings.Contains(rec.Body.String(), "password") {
+		t.Fatalf("profile leaked %s", rec.Body.String())
+	}
+
+	rec = apiDo(t, http.MethodPatch, "/api/me", token, map[string]any{"name": "  ", "email": "profile-owner@example.com"})
+	requireStatus(t, rec, http.StatusBadRequest)
+	rec = apiDo(t, http.MethodPatch, "/api/me", token, map[string]any{"name": "Ada Lovelace", "email": "Profile-Owner@Example.com"})
+	requireStatus(t, rec, http.StatusOK)
+	mustJSON(t, rec, &me)
+	if me.Name != "Ada Lovelace" || me.Email != "profile-owner@example.com" {
+		t.Fatalf("patched %#v", me)
+	}
+
+	rec = apiDo(t, http.MethodPost, "/api/members", token, map[string]any{
+		"name": "Mia", "email": "profile-mia@example.com", "password": "12345678",
+	})
+	requireStatus(t, rec, http.StatusCreated)
+	rec = apiDo(t, http.MethodPatch, "/api/me", token, map[string]any{"name": "Ada Lovelace", "email": "profile-mia@example.com"})
+	requireStatus(t, rec, http.StatusConflict)
+	if errorOf(t, rec) != "email already exists" {
+		t.Fatalf("conflict %s", rec.Body.String())
+	}
+
+	memberToken, memberOrg := loginAs(t, "profile-mia@example.com", "12345678", "")
+	if memberOrg != orgOf(t, token) {
+		t.Fatalf("member org %s", memberOrg)
+	}
+	rec = apiDo(t, http.MethodGet, "/api/me", memberToken, nil)
+	requireStatus(t, rec, http.StatusOK)
+	mustJSON(t, rec, &me)
+	if me.Role != "member" || me.Name != "Mia" || me.Organization != "Profile Org" {
+		t.Fatalf("member profile %#v", me)
+	}
+	rec = apiDo(t, http.MethodPatch, "/api/me", memberToken, map[string]any{"name": "Mia Chen", "email": "profile-mia@example.com"})
+	requireStatus(t, rec, http.StatusOK)
+
+	rec = apiDo(t, http.MethodPost, "/api/me/password", token, map[string]any{"current": "wrong-password", "password": "new-password-1"})
+	requireStatus(t, rec, http.StatusBadRequest)
+	if errorOf(t, rec) != "current password is incorrect" {
+		t.Fatalf("wrong current %s", rec.Body.String())
+	}
+	rec = apiDo(t, http.MethodPost, "/api/me/password", token, map[string]any{"current": "correct-horse", "password": "short"})
+	requireStatus(t, rec, http.StatusBadRequest)
+	rec = apiDo(t, http.MethodPost, "/api/login", "", map[string]any{"email": "profile-owner@example.com", "password": "correct-horse"})
+	requireStatus(t, rec, http.StatusOK)
+	rec = apiDo(t, http.MethodPost, "/api/me/password", token, map[string]any{"current": "correct-horse", "password": "new-password-1"})
+	requireStatus(t, rec, http.StatusNoContent)
+	if strings.Contains(rec.Body.String(), "new-password-1") || strings.Contains(rec.Body.String(), "password") {
+		t.Fatalf("password response %s", rec.Body.String())
+	}
+	rec = apiDo(t, http.MethodPost, "/api/login", "", map[string]any{"email": "profile-owner@example.com", "password": "correct-horse"})
+	requireStatus(t, rec, http.StatusUnauthorized)
+	if _, org := loginAs(t, "profile-owner@example.com", "new-password-1", ""); org != orgOf(t, token) {
+		t.Fatalf("new password org %s", org)
+	}
+}
+
+func mustFields(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var fields map[string]any
+	mustJSON(t, rec, &fields)
+	return fields
+}
+
 func loginAs(t *testing.T, email, password, org string) (string, string) {
 	t.Helper()
 	body := map[string]any{"email": email, "password": password}

@@ -150,6 +150,9 @@ func (s *server) bootstrap(ctx context.Context, orgName, userName, email, role, 
 	}); err != nil {
 		return "", "", err
 	}
+	if err = insertStandardObjects(ctx, tx, actor{UserID: userID, OrgID: orgID, Role: role}); err != nil {
+		return "", "", err
+	}
 	if err = s.committed(ctx, tx); err != nil {
 		return "", "", err
 	}

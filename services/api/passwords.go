@@ -162,9 +162,39 @@ func (s *server) issueToken(ctx context.Context, orgID, userID string) (string, 
 	return raw, nil
 }
 
+func (s *server) listMembers(w http.ResponseWriter, r *http.Request) {
+	a := actorFrom(r.Context())
+	rows, err := s.pool.Query(r.Context(), `
+		select u.email, u.name, m.role
+		from memberships m
+		join users u on u.id = m.user_id
+		where m.organization_id = $1
+		order by u.name, u.email
+	`, a.OrgID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer rows.Close()
+	members := []memberView{}
+	for rows.Next() {
+		var member memberView
+		if err := rows.Scan(&member.Email, &member.Name, &member.Role); err != nil {
+			writeErr(w, err)
+			return
+		}
+		members = append(members, member)
+	}
+	if err := rows.Err(); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": members})
+}
+
 func (s *server) createMember(w http.ResponseWriter, r *http.Request) {
 	a := actorFrom(r.Context())
-	if err := ownerOnly(a); err != nil {
+	if err := canManageUsers(a); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -230,4 +260,118 @@ func (s *server) createMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, memberView{Email: email, Name: name, Role: "member"})
+}
+
+type profileView struct {
+	Email        string `json:"email"`
+	Name         string `json:"name"`
+	Role         string `json:"role"`
+	Organization string `json:"organization"`
+}
+
+type profileBody struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+type passwordBody struct {
+	Current  string `json:"current"`
+	Password string `json:"password"`
+}
+
+func (s *server) getMe(w http.ResponseWriter, r *http.Request) {
+	view, err := s.loadProfile(r.Context(), actorFrom(r.Context()))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *server) patchMe(w http.ResponseWriter, r *http.Request) {
+	a := actorFrom(r.Context())
+	var body profileBody
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	email := strings.ToLower(strings.TrimSpace(body.Email))
+	if name == "" {
+		writeErr(w, apiErr(http.StatusBadRequest, "name is required"))
+		return
+	}
+	if email == "" {
+		writeErr(w, apiErr(http.StatusBadRequest, "email is required"))
+		return
+	}
+	tag, err := s.pool.Exec(r.Context(), `
+		update users set name = $1, email = $2 where id = $3
+	`, name, email, a.UserID)
+	if isUnique(err) {
+		writeErr(w, apiErr(http.StatusConflict, "email already exists"))
+		return
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeErr(w, apiErr(http.StatusNotFound, "not found"))
+		return
+	}
+	view, err := s.loadProfile(r.Context(), a)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
+	a := actorFrom(r.Context())
+	var body passwordBody
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if utf8.RuneCountInString(body.Password) < 8 {
+		writeErr(w, apiErr(http.StatusBadRequest, "password is required"))
+		return
+	}
+	var hash sql.NullString
+	err := s.pool.QueryRow(r.Context(), `select password_hash from users where id = $1`, a.UserID).Scan(&hash)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !hash.Valid || bcrypt.CompareHashAndPassword([]byte(hash.String), []byte(body.Current)) != nil {
+		writeErr(w, apiErr(http.StatusBadRequest, "current password is incorrect"))
+		return
+	}
+	next, err := passwordHashArg(body.Password)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if _, err = s.pool.Exec(r.Context(), `update users set password_hash = $1 where id = $2`, next, a.UserID); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) loadProfile(ctx context.Context, a actor) (profileView, error) {
+	var view profileView
+	err := s.pool.QueryRow(ctx, `
+		select u.email, u.name, m.role, o.name
+		from users u
+		join memberships m on m.user_id = u.id and m.organization_id = $2
+		join organizations o on o.id = m.organization_id
+		where u.id = $1
+	`, a.UserID, a.OrgID).Scan(&view.Email, &view.Name, &view.Role, &view.Organization)
+	if err == pgx.ErrNoRows {
+		return profileView{}, apiErr(http.StatusNotFound, "not found")
+	}
+	return view, err
 }

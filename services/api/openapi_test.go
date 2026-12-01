@@ -47,7 +47,7 @@ func TestOpenAPIRecordDocument(t *testing.T) {
 	}
 	assertBearer(t, doc)
 	paths := pathItems(t, doc)
-	if len(paths) != 4 {
+	if len(paths) != 2*(len(standardObjects())+2) {
 		t.Fatalf("paths %#v", pathKeys(paths))
 	}
 	for key := range paths {
